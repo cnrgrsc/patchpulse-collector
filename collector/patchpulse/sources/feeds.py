@@ -158,7 +158,6 @@ FEEDS: list[FeedConfig] = [
     blog("angular-blog", "Angular Blog", "https://blog.angular.dev/feed", "angular"),
     blog("vue-blog", "Vue.js Blog", "https://blog.vuejs.org/feed.rss", "vue"),
     blog("nextjs-blog", "Next.js Blog", "https://nextjs.org/feed.xml", "nextjs"),
-    news("isocpp", "Standard C++ (isocpp.org)", "https://isocpp.org/blog/rss", "cpp", max_items=10),
 
     # --- AI ---------------------------------------------------------------------------
     ai("openai-news", "OpenAI News", "https://openai.com/news/rss.xml", "openai"),
