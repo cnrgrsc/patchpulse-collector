@@ -1,0 +1,99 @@
+name: collector
+
+# Public repository: GitHub-hosted runner minutes are free and unlimited, so this runs
+# every 15 minutes. GitHub may delay or skip scheduled runs when it is busy; for punctual
+# runs, trigger it from an external scheduler (e.g. cron-job.org, free):
+#   POST https://api.github.com/repos/<owner>/<repo>/dispatches
+#   Authorization: Bearer <fine-grained token, "Contents: read & write" on this repo only>
+#   {"event_type": "collect"}
+on:
+  schedule:
+    - cron: "4,19,34,49 * * * *" # off the :00 rush, when GitHub drops the most scheduled runs
+  repository_dispatch:
+    types: [collect]
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "What to run"
+        type: choice
+        options: [run, collect, enrich, notify]
+        default: run
+      enrich_minutes:
+        description: "AI enrichment time budget (minutes)"
+        default: "8"
+
+permissions:
+  contents: read
+  models: read   # lets the built-in GITHUB_TOKEN call GitHub Models
+  actions: write # keep-alive below
+
+concurrency:
+  group: collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: collector
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: collector/requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: Run collector
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_MODELS_TOKENS: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          OPENROUTER_API_KEYS: ${{ secrets.OPENROUTER_API_KEYS }}
+          MISTRAL_API_KEYS: ${{ secrets.MISTRAL_API_KEYS }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKENS: ${{ secrets.CLOUDFLARE_API_TOKENS }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          COMMAND: ${{ inputs.command || 'run' }}
+          ENRICH_MINUTES: ${{ inputs.enrich_minutes || '8' }}
+        run: python -m patchpulse "$COMMAND" --enrich-minutes "$ENRICH_MINUTES"
+
+      # Which secrets are filled in, never their values (GitHub masks those in logs anyway).
+      - name: Secrets check
+        if: always()
+        env:
+          S_SUPABASE: ${{ secrets.SUPABASE_SECRET_KEY != '' }}
+          S_NVD: ${{ secrets.NVD_API_KEY != '' }}
+          S_GEMINI: ${{ secrets.GEMINI_API_KEYS != '' }}
+          S_GROQ: ${{ secrets.GROQ_API_KEYS != '' }}
+          S_OPENROUTER: ${{ secrets.OPENROUTER_API_KEYS != '' }}
+          S_MISTRAL: ${{ secrets.MISTRAL_API_KEYS != '' }}
+          S_CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKENS != '' }}
+          S_FIREBASE: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
+        run: |
+          {
+            echo "| Secret | Set |"; echo "|---|---|"
+            for s in SUPABASE NVD GEMINI GROQ OPENROUTER MISTRAL CLOUDFLARE FIREBASE; do
+              v="S_$s"; echo "| $s | ${!v} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # GitHub disables scheduled workflows in public repos after 60 days without commits.
+      # Re-enabling the workflow through the API once a day keeps the schedule alive.
+      - name: Keep schedule alive
+        if: github.event_name == 'schedule' && github.event.schedule == '4,19,34,49 * * * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%H%M)" -lt "0015" ]; then
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/collector.yml/enable" || true
+          fi
