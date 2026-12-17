@@ -208,9 +208,11 @@ class IngestItemsDbTest(unittest.TestCase):
                 cur.execute(old)
                 self._ingest(cur, [payload])
         self.assertIn("item_id", str(ctx.exception))
-        # The rollback restored the fixed function.
-        with self.conn.cursor() as cur:
+        # The rollback restored the fixed function. Checked inside a transaction that is rolled
+        # back too, so this test leaves no Log4j row behind for test_real_nvd_cve_is_written.
+        with self.conn.transaction(), self.conn.cursor() as cur:
             self.assertEqual(len(self._ingest(cur, [payload])), 1)
+            raise psycopg.Rollback()
 
 
 if __name__ == "__main__":
