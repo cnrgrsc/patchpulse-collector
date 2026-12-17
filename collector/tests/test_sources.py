@@ -6,7 +6,7 @@ import unittest
 from datetime import date
 
 from patchpulse.sources.endoflife import parse_product
-from patchpulse.sources.feeds import BRANCH_PREFIX_RE, FEEDS, PRERELEASE_RE, VERSION_RE
+from patchpulse.sources.feeds import BRANCH_PREFIX_RE, FEEDS, PRERELEASE_RE, VERSION_RE, is_entertainment
 
 
 class PrereleaseTest(unittest.TestCase):
@@ -57,6 +57,36 @@ SAMPLE = {
         ],
     }
 }
+
+
+class EntertainmentFilterTest(unittest.TestCase):
+    """General tech sites mix in film / TV pieces; those must not reach the feed."""
+
+    def test_entertainment_is_dropped(self):
+        for title, url in [
+            ("GTA VI had the biggest game launch in US history", "https://www.theverge.com/entertainment/1058062/gta-6"),
+            ("A majestic Aslan is front and center in new Magician's Nephew trailer", "https://arstechnica.com/culture/2026/12/x"),
+            ("Apex Legends filmi geliyor: Kimin çekeceği belli oldu", "https://www.donanimhaber.com/x"),
+            ("Harry Potter Filmleri İzleme Sırası", "https://shiftdelete.net/x"),
+            ("Stranger Things dizisi 6. sezon fragmanı yayınlandı", "https://www.webtekno.com/x"),
+            ("Marvel, Avengers: Doomsday ile dibi gördü", "https://www.donanimhaber.com/x"),
+        ]:
+            self.assertTrue(is_entertainment(title, url), title)
+
+    def test_tech_is_kept(self):
+        for title, url in [
+            ("Spotify now lets users upload and stream their own audio", "https://www.theverge.com/tech/1/x"),
+            ("Apple TV yazılım güncellemesi güvenlik açığını kapatıyor", "https://www.webtekno.com/x"),
+            ("Python'da dizi ve liste farkı", "https://www.webtekno.com/x"),
+            ("Nvidia RTX 6090 incelemesi", "https://www.donanimhaber.com/x"),
+        ]:
+            self.assertFalse(is_entertainment(title, url), title)
+
+    def test_only_general_tech_sites_are_filtered(self):
+        general = {f.key for f in FEEDS if f.general}
+        self.assertIn("theverge", general)
+        self.assertIn("donanimhaber", general)
+        self.assertNotIn("therecord", general)  # "film school hacked" is a breach story there
 
 
 class EndOfLifeTest(unittest.TestCase):

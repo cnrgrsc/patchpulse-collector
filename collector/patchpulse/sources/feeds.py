@@ -32,6 +32,24 @@ IMG_EXT_RE = re.compile(r"\.(jpe?g|png|webp|gif)(\?|$)", re.IGNORECASE)
 # Tracking pixels, emoji and avatars inside article bodies are not useful cover images.
 IMG_SKIP_RE = re.compile(r"(?i)(feedburner|pixel|tracking|emoji|gravatar|1x1|spacer|badge|shields\.io|/avatars?/)")
 
+# General tech sites also run film / TV / game-review pieces. Those are dropped before they
+# reach the feed (and the AI queue). Only applied to `general` feeds: on a security site
+# "film school hacked" is a real breach story.
+ENTERTAINMENT_URL_RE = re.compile(r"(?i)/(entertainment|culture|tv|television|film|films|movies?|streaming)/")
+ENTERTAINMENT_TITLE_RE = re.compile(
+    r"(?i)\b("
+    r"film(i|ler|leri|lerin|in)?|dizi(si|ler|leri|lerin)|sezon(u|un)?|fragman(ı|i)?|vizyon\w*|"
+    r"izleme sırası|oyuncu kadrosu|belgesel\w*|gişe\w*|"
+    r"movies?|films?|tv (show|series)|season \d+|episodes?|trailer|box office|showrunner|sitcom|"
+    r"documentary|anime|netflix|disney\+?|hbo( max)?|prime video|apple tv\+|marvel|avengers|"
+    r"star wars|rotten tomatoes|oscars?|emmys?"
+    r")\b"
+)
+
+
+def is_entertainment(title: str, url: str | None) -> bool:
+    return bool(ENTERTAINMENT_URL_RE.search(url or "") or ENTERTAINMENT_TITLE_RE.search(title))
+
 
 @dataclass(frozen=True)
 class FeedConfig:
@@ -46,6 +64,8 @@ class FeedConfig:
     # Vendor advisory feeds with exactly one CVE per entry: use it as the identifier so the
     # entry merges with the same CVE from NVD instead of appearing twice.
     cve_from_title: bool = False
+    # General tech news site that mixes in entertainment: see is_entertainment.
+    general: bool = False
 
 
 def gh(repo: str, name: str, *categories: str) -> FeedConfig:
@@ -60,8 +80,8 @@ def gh(repo: str, name: str, *categories: str) -> FeedConfig:
     )
 
 
-def news(key: str, name: str, url: str, *categories: str, max_items: int = 30) -> FeedConfig:
-    return FeedConfig(key, name, url, "news", categories, max_items=max_items)
+def news(key: str, name: str, url: str, *categories: str, max_items: int = 30, general: bool = False) -> FeedConfig:
+    return FeedConfig(key, name, url, "news", categories, max_items=max_items, general=general)
 
 
 def ai(key: str, name: str, url: str, *categories: str) -> FeedConfig:
@@ -96,18 +116,18 @@ FEEDS: list[FeedConfig] = [
 
     # --- Tech & developer news (the "Tech News" topic) ------------------------------
     # High-volume sites are capped so they don't crowd out security items in the AI queue.
-    news("arstechnica", "Ars Technica", "https://feeds.arstechnica.com/arstechnica/index", "tech-news", max_items=15),
-    news("theverge", "The Verge", "https://www.theverge.com/rss/index.xml", "tech-news", max_items=10),
-    news("techcrunch", "TechCrunch", "https://techcrunch.com/feed/", "tech-news", max_items=15),
+    news("arstechnica", "Ars Technica", "https://feeds.arstechnica.com/arstechnica/index", "tech-news", max_items=15, general=True),
+    news("theverge", "The Verge", "https://www.theverge.com/rss/index.xml", "tech-news", max_items=10, general=True),
+    news("techcrunch", "TechCrunch", "https://techcrunch.com/feed/", "tech-news", max_items=15, general=True),
     news("hn-frontpage", "Hacker News (250+ points)", "https://hnrss.org/frontpage?points=250", "dev-community", max_items=15),
     news("infoq", "InfoQ", "https://feed.infoq.com/", "dev-community", max_items=15),
     news("github-blog", "The GitHub Blog", "https://github.blog/feed/", "dev-community", "git-platforms", max_items=10),
     news("stackoverflow-blog", "Stack Overflow Blog", "https://stackoverflow.blog/feed/", "dev-community", max_items=10),
     news("pragmatic-engineer", "The Pragmatic Engineer", "https://newsletter.pragmaticengineer.com/feed", "dev-community", max_items=10),
-    news("webtekno", "Webtekno", "https://www.webtekno.com/rss.xml", "tech-tr", max_items=12),
-    news("shiftdelete", "ShiftDelete.Net", "https://shiftdelete.net/feed", "tech-tr", max_items=12),
-    news("donanimhaber", "DonanımHaber", "https://www.donanimhaber.com/rss/tum/", "tech-tr", max_items=12),
-    news("bthaber", "BThaber", "https://www.bthaber.com/feed/", "tech-tr", max_items=10),
+    news("webtekno", "Webtekno", "https://www.webtekno.com/rss.xml", "tech-tr", max_items=12, general=True),
+    news("shiftdelete", "ShiftDelete.Net", "https://shiftdelete.net/feed", "tech-tr", max_items=12, general=True),
+    news("donanimhaber", "DonanımHaber", "https://www.donanimhaber.com/rss/tum/", "tech-tr", max_items=12, general=True),
+    news("bthaber", "BThaber", "https://www.bthaber.com/feed/", "tech-tr", max_items=10, general=True),
 
     # --- Government / CERT advisories -------------------------------------------
     patch("cisa-advisories", "CISA Advisories", "https://www.cisa.gov/cybersecurity-advisories/all.xml", max_items=40),
@@ -338,6 +358,8 @@ class FeedSource:
             if self.cfg.repo and self.cfg.skip_prereleases and PRERELEASE_RE.search(title):
                 continue
             link = entry.get("link")
+            if self.cfg.general and is_entertainment(title, link):
+                continue
             if self.cfg.repo and not title.lower().startswith(self.cfg.name.lower()):
                 title = f"{self.cfg.name} {title}"
             content = ""

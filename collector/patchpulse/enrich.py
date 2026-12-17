@@ -30,8 +30,10 @@ Rules:
   Never add a product's category unless that product is named (a Joomla plugin is "cms", not "wordpress").
 - For items whose input type is "news", also return "type": one of
   vuln, patch, release, ai, breach, news  — and "severity" (none/low/medium/high/critical) only if the text states it clearly.
-- relevant: false ONLY when the item is not about software, IT, security, AI or the tech industry at all
-  (e.g. a personal post about birds, food, travel or politics with no tech angle). Otherwise true.
+- relevant: false when the item is not about software, IT, security, AI or the tech industry
+  (e.g. a personal post about birds, food, travel or politics with no tech angle), and also for
+  entertainment: films, TV series, trailers, reviews, celebrities, box office, game reviews or game
+  sales. A breach, outage or security issue AT an entertainment company stays relevant. Otherwise true.
 
 Respond with a single JSON object: {"items": [ {"id": <int>, "relevant": true, "title_en": "", "title_tr": "",
 "summary_en": "", "summary_tr": "", "detail_en": "", "detail_tr": "", "category_slugs": [], "type": "...",
