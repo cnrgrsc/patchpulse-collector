@@ -95,7 +95,10 @@ class Enricher:
         self.pool = pool
         self.batch_size = batch_size  # an output-token overflow is retried in halves, see _process
         self.allowed = {c["slug"] for c in categories}
-        self.category_list = "\n".join(f"{c['slug']}: {c['name_en']}" for c in categories if c.get("parent_id"))
+        # Sub-topics (third level) are assigned by rules; listing them would only lengthen the prompt.
+        top = {c.get("id") for c in categories if not c.get("parent_id")}
+        self.category_list = "\n".join(f"{c['slug']}: {c['name_en']}" for c in categories
+                                       if c.get("parent_id") and (not top or c["parent_id"] in top))
 
     def run(self, max_items: int = 400, time_budget: float = 8 * 60) -> int:
         """Enrich up to max_items, most important first, stopping when the time budget is spent

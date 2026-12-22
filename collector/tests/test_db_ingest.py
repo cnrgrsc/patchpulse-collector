@@ -58,7 +58,10 @@ class IngestItemsDbTest(unittest.TestCase):
             cur.execute("drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;")
             cur.execute(STUB.read_text(encoding="utf-8"))
             for path in sorted(MIGRATIONS.glob("*.sql")):
-                cur.execute(path.read_text(encoding="utf-8"))
+                sql = path.read_text(encoding="utf-8")
+                if "extension if not exists pg_cron" in sql:
+                    continue  # scheduling only; pg_cron / pg_net / vault exist on Supabase, not in plain Postgres
+                cur.execute(sql)
             cur.execute("select slug, match_rules from public.categories where parent_id is not null")
             cls.classifier = Classifier([{"slug": s, "match_rules": r} for s, r in cur.fetchall()])
 
@@ -198,6 +201,72 @@ class IngestItemsDbTest(unittest.TestCase):
             low, critical, news, kev, old = ids
             self.assertEqual(order, [kev, critical, news, low])
             self.assertNotIn(old, order)
+
+    def _cat(self, cur, *slugs: str) -> list[int]:
+        cur.execute("select id from public.categories where slug = any(%s)", (list(slugs),))
+        return [r[0] for r in cur.fetchall()]
+
+    def test_subtopics_roll_up_and_can_be_followed_alone(self):
+        """Django lives in Frameworks but is part of Python: "Python" includes it, "Django" is only itself."""
+        with self.conn.cursor() as cur:
+            cur.execute("insert into public.sources (id, name, kind) values ('sub', 'S', 'release') on conflict do nothing")
+            rows = [{"source_id": "sub", "external_id": s, "type": "release", "title": f"subtopic {s} 1.0",
+                     "url": f"https://example.com/sub/{s}", "published_at": "2099-02-01T00:00:00+00:00",
+                     "identifiers": [], "category_slugs": [s]} for s in ("django", "python", "postgresql")]
+            django, python, postgres = [r[0] for r in self._ingest(cur, rows)]
+            mine = {django, python, postgres}
+
+            def feed(*slugs):
+                cur.execute("select id from public.feed(p_category_ids => %s, p_query => 'subtopic')", (self._cat(cur, *slugs),))
+                return {r[0] for r in cur.fetchall()} & mine
+
+            self.assertEqual(feed("django"), {django})
+            self.assertEqual(feed("python"), {django, python})
+            self.assertEqual(feed("databases"), {postgres})
+            self.assertEqual(feed("infra"), {postgres}, "third level must roll up to the group")
+
+            # Notifications reach followers of every level.
+            cur.execute("update public.items set ai_status = 'done' where id = any(%s)", (list(mine),))
+            cur.execute("select id, category_slugs from public.items_to_notify(500)")
+            slugs = {r[0]: set(r[1]) for r in cur.fetchall()}
+            self.assertEqual(slugs[django], {"django", "frameworks", "python", "languages"})
+            self.assertEqual(slugs[postgres], {"postgresql", "databases", "infra"})
+
+            cur.execute("select kind, key, n from public.search_facets('subtopic')")
+            facets = {(k, key): n for k, key, n in cur.fetchall()}
+            self.assertEqual(facets[("type", "release")], 3)
+            self.assertEqual(facets[("category", "django")], 1)
+            cur.execute("select key, n from public.search_facets('subtopic', %s) where kind = 'type'",
+                        (self._cat(cur, "python"),))
+            self.assertEqual(cur.fetchall(), [("release", 2)])
+
+    def test_ai_cannot_add_a_product_that_is_not_named(self):
+        with self.conn.cursor() as cur:
+            cur.execute("insert into public.sources (id, name, kind) values ('nvd', 'NVD', 'vuln') on conflict do nothing")
+            rows = [self._vuln("CVE-2099-3001", "nvd", description="PiGallery2 allows resource exhaustion."),
+                    self._vuln("CVE-2099-3002", "nvd", description="A Drupal module allows XSS.")]
+            wrong, right = [r[0] for r in self._ingest(cur, rows)]
+            texts = {"title_en": "Drupal issue", "title_tr": "t", "summary_en": "s", "summary_tr": "s"}
+            cur.execute("select public.apply_enrichment(%s::jsonb)", (json.dumps([
+                {"id": i, "category_slugs": ["cms", "drupal", "php", "kev"], **texts} for i in (wrong, right)]),))
+            cur.execute("select id, category_slugs from public.items where id = any(%s)", ([wrong, right],))
+            got = {r[0]: set(r[1]) for r in cur.fetchall()}
+            self.assertEqual(got[wrong], {"php"})
+            self.assertEqual(got[right], {"php", "cms", "drupal"})
+
+    def test_classifier_and_sql_rules_agree(self):
+        """match_rules run both in Python (collector) and in Postgres (AI guard, backfill)."""
+        samples = ["Cisco IOS 15.2 flaw", "iOS 26.2 released", "See https://github.com/x/y", "GitHub Copilot update",
+                   "django-allauth 65 fixes a bug", "FortiGate and FortiOS", "llama.cpp b1", "MCP server",
+                   "Joomla! extension", "PostgreSQL 18.1", "chromium", "Jackson-databind", "C++ and .NET 10", "sapling",
+                   "react-carplay", "a reactive library", "vue3-admin", "Spring Data Neo4j", "offspring database"]
+        with self.conn.cursor() as cur:
+            cur.execute("select slug, match_rules from public.categories where strict and match_rules ? 'keywords'")
+            for slug, rules in cur.fetchall():
+                py = next(r for r in self.classifier.rules if r.slug == slug).keyword_re
+                for s in samples:
+                    cur.execute("select public.rule_names(%s::jsonb, %s)", (json.dumps(rules), s))
+                    self.assertEqual(cur.fetchone()[0], bool(py.search(s)), f"{slug}: {s}")
 
     def test_previous_definition_reproduces_42702(self):
         """Guards the test itself: the 0003 definition must fail exactly like production did."""
